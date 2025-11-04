@@ -1,0 +1,280 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  BANNED
+}
+
+enum ReservationStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  CAPTURED
+  REFUNDED
+  FAILED
+}
+
+enum DisputeStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  password  String
+  firstName String
+  lastName  String
+  phone     String?
+  avatar    String?
+  
+  role      UserRole   @default(USER)
+  status    UserStatus @default(ACTIVE)
+  
+  stripeCustomerId String? @unique
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Relations
+  ownedItems    Item[]
+  reservations  Reservation[] @relation("RenterReservations")
+  sentReviews   Review[]      @relation("ReviewAuthor")
+  receivedReviews Review[]    @relation("ReviewTarget")
+  disputes      Dispute[]
+  
+  @@index([email])
+}
+
+model Category {
+  id          String @id @default(uuid())
+  name        String @unique
+  slug        String @unique
+  description String?
+  icon        String?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  items Item[]
+  
+  @@index([slug])
+}
+
+model Item {
+  id          String  @id @default(uuid())
+  title       String
+  description String
+  images      String[] // Array of image URLs
+  
+  pricePerDay    Float
+  depositAmount  Float
+  
+  ownerId    String
+  owner      User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id])
+  
+  isActive   Boolean @default(true)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Relations
+  reservations   Reservation[]
+  unavailabilities Unavailability[]
+  reviews        Review[]
+  
+  @@index([ownerId])
+  @@index([categoryId])
+  @@index([isActive])
+}
+
+model Unavailability {
+  id        String   @id @default(uuid())
+  startDate DateTime
+  endDate   DateTime
+  
+  itemId    String
+  item      Item @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+  
+  @@index([itemId])
+  @@index([startDate, endDate])
+}
+
+model Reservation {
+  id         String   @id @default(uuid())
+  startDate  DateTime
+  endDate    DateTime
+  
+  renterId   String
+  renter     User @relation("RenterReservations", fields: [renterId], references: [id])
+  
+  itemId     String
+  item       Item @relation(fields: [itemId], references: [id])
+  
+  totalPrice       Float
+  depositAmount    Float
+  platformFee      Float
+  
+  status           ReservationStatus @default(PENDING)
+  
+  stripePaymentIntentId String? @unique
+  
+  capturedAt       DateTime?
+  depositReleasedAt DateTime?
+  
+  cancelledAt      DateTime?
+  cancellationReason String?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Relations
+  payment   Payment?
+  damages   Damage[]
+  reviews   Review[]
+  disputes  Dispute[]
+  
+  @@index([renterId])
+  @@index([itemId])
+  @@index([status])
+  @@index([startDate, endDate])
+}
+
+model Payment {
+  id            String   @id @default(uuid())
+  
+  reservationId String   @unique
+  reservation   Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  
+  amount        Float
+  depositAmount Float
+  platformFee   Float
+  
+  status        PaymentStatus @default(PENDING)
+  
+  stripePaymentIntentId String? @unique
+  stripeChargeId        String?
+  
+  paidAt        DateTime?
+  refundedAt    DateTime?
+  refundAmount  Float?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@index([reservationId])
+  @@index([status])
+}
+
+model Damage {
+  id            String   @id @default(uuid())
+  
+  reservationId String
+  reservation   Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  
+  description   String
+  images        String[] // Photos des dommages
+  deductionAmount Float
+  
+  reportedAt    DateTime @default(now())
+  resolvedAt    DateTime?
+  
+  @@index([reservationId])
+}
+
+model Review {
+  id            String   @id @default(uuid())
+  
+  rating        Int // 1-5
+  comment       String?
+  
+  authorId      String
+  author        User @relation("ReviewAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  
+  targetUserId  String?
+  targetUser    User? @relation("ReviewTarget", fields: [targetUserId], references: [id], onDelete: Cascade)
+  
+  itemId        String?
+  item          Item? @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  
+  reservationId String
+  reservation   Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+  
+  @@index([authorId])
+  @@index([targetUserId])
+  @@index([itemId])
+  @@index([reservationId])
+}
+
+model Dispute {
+  id            String   @id @default(uuid())
+  
+  reservationId String
+  reservation   Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  
+  reporterId    String
+  reporter      User @relation(fields: [reporterId], references: [id])
+  
+  reason        String
+  description   String
+  evidence      String[] // URLs images/documents
+  
+  status        DisputeStatus @default(OPEN)
+  
+  adminNotes    String?
+  resolution    String?
+  resolvedAt    DateTime?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@index([reservationId])
+  @@index([reporterId])
+  @@index([status])
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  
+  userId    String
+  
+  type      String // 'reservation', 'payment', 'review', 'damage', etc.
+  title     String
+  message   String
+  data      Json? // Données additionnelles
+  
+  isRead    Boolean @default(false)
+  
+  createdAt DateTime @default(now())
+  
+  @@index([userId])
+  @@index([isRead])
+}
